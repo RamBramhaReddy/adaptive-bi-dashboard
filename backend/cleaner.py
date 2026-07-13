@@ -93,6 +93,10 @@ def auto_clean(df: pd.DataFrame, name: str = "") -> tuple[pd.DataFrame, dict]:
         if n_out > 0:
             report["warnings"].append(f"'{col}' has {n_out} potential outliers (IQR method)")
 
+    # 7. Add universal fallback metric
+    if "Record Count" not in df.columns:
+        df["Record Count"] = 1
+
     return df, report
 
 

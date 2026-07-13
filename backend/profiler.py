@@ -35,9 +35,33 @@ def profile_columns(df: pd.DataFrame) -> dict:
         else:
             ids.append(col)  # too many unique values -> free text / id-like
 
+    sorted_dimensions = _sort_dimensions_hierarchically(df, dimensions)
+
     return {
         "date_cols": dates,
-        "dimension_cols": dimensions,
+        "dimension_cols": sorted_dimensions,
         "measure_cols": measures,
         "id_cols": ids,
     }
+
+def _sort_dimensions_hierarchically(df: pd.DataFrame, dimension_cols: list) -> list:
+    if len(dimension_cols) <= 1:
+        return dimension_cols
+        
+    scores = {col: 0 for col in dimension_cols}
+    sample_df = df.sample(min(len(df), 10000)) if len(df) > 10000 else df
+    
+    for i, col_A in enumerate(dimension_cols):
+        for j, col_B in enumerate(dimension_cols):
+            if i == j:
+                continue
+            
+            try:
+                grouped = sample_df.groupby(col_B)[col_A].nunique()
+                if grouped.mean() <= 1.05:
+                    scores[col_A] += 1
+            except Exception:
+                pass
+                
+    cardinalities = {col: df[col].nunique(dropna=True) for col in dimension_cols}
+    return sorted(dimension_cols, key=lambda c: (-scores[c], cardinalities[c]))

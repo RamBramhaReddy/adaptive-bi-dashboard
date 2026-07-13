@@ -1,11 +1,8 @@
 @echo off
-REM One-command startup for Windows: runs backend + frontend together.
-REM Usage: run.bat
+echo Starting FastAPI Backend...
+start "Backend" cmd /c "cd backend && uvicorn main:app --reload --port 8000"
 
-echo Starting AI Insight backend (port 8000)...
-start "AI Insight Backend" cmd /k uvicorn main:app --port 8000
+echo Starting React Frontend...
+start "Frontend" cmd /c "cd frontend && npm run dev"
 
-timeout /t 3 /nobreak > NUL
-
-echo Starting Streamlit dashboard (port 8501)...
-streamlit run app.py
+echo Both services started!

@@ -25,6 +25,11 @@ def classify_tables(datasets: dict) -> dict:
             pd.api.types.is_numeric_dtype(df[c]) for c in df.columns
         ) >= 3
         roles[name] = "lookup" if (is_small and not has_numeric_measures) else "fact"
+        
+    if "fact" not in roles.values() and roles:
+        largest = max(row_counts.keys(), key=lambda k: row_counts[k])
+        roles[largest] = "fact"
+        
     return roles
 
 
@@ -76,11 +81,27 @@ def find_relationships(datasets: dict) -> list:
                                     "left_col": lcol, "right_col": rcol,
                                     "confidence": round(overlap, 2),
                                 })
+                                continue
+                                
+                # Strategy 3: Pure Value Overlap (Brute Force fallback)
+                # If column names don't match at all, check overlap with every key-like column in right table
+                for rcol in rdf.columns:
+                    if _is_key_like(rcol, rdf[rcol], len(rdf)):
+                        overlap = _value_overlap(ldf[lcol], rdf[rcol])
+                        # Require a higher confidence threshold for pure data overlap without name match
+                        if overlap > 0.6:
+                            relationships.append({
+                                "left": left, "right": right,
+                                "left_col": lcol, "right_col": rcol,
+                                "confidence": round(overlap - 0.1, 2), # Penalize slightly so name-matches win ties
+                            })
 
-    # de-dup, keep highest confidence per (left,right,left_col)
+    # de-dup, keep highest confidence per pair of tables (left, right)
+    # We only want ONE relationship between any two tables to prevent explosive merges
     best = {}
     for r in relationships:
-        key = (r["left"], r["right"], r["left_col"])
+        # Use a frozenset so (A, B) and (B, A) are treated as the same pair
+        key = frozenset([r["left"], r["right"]])
         if key not in best or r["confidence"] > best[key]["confidence"]:
             best[key] = r
     return sorted(best.values(), key=lambda r: -r["confidence"])
