@@ -31,7 +31,7 @@ export default function DataSummary({ modelInfo, cleanReports }) {
             </h4>
             <div style={{ background: 'var(--bg-primary)', padding: '16px', borderRadius: '8px', fontSize: '0.875rem' }}>
               <div style={{ marginBottom: '12px' }}>
-                <strong style={{ color: 'white' }}>Table Roles:</strong>
+                <strong style={{ color: 'var(--text-primary)' }}>Table Roles:</strong>
                 <ul style={{ marginLeft: '20px', marginTop: '4px', color: 'var(--text-secondary)' }}>
                   {Object.entries(modelInfo.roles).map(([table, role]) => (
                     <li key={table}>{table}: <span style={{ color: 'var(--accent)' }}>{role}</span></li>
@@ -40,11 +40,11 @@ export default function DataSummary({ modelInfo, cleanReports }) {
               </div>
               
               <div>
-                <strong style={{ color: 'white' }}>Relationships Found:</strong>
+                <strong style={{ color: 'var(--text-primary)' }}>Relationships Found:</strong>
                 {modelInfo.relationships.length > 0 ? (
                   <ul style={{ marginLeft: '20px', marginTop: '4px', color: 'var(--text-secondary)' }}>
                     {modelInfo.relationships.map((rel, i) => (
-                      <li key={i}>{rel.left_table}.{rel.left_col} ↔ {rel.right_table}.{rel.right_col}</li>
+                      <li key={i}><span style={{ color: 'var(--text-primary)', fontWeight: 500 }}>{rel.left}</span>.{rel.left_col} ↔ <span style={{ color: 'var(--text-primary)', fontWeight: 500 }}>{rel.right}</span>.{rel.right_col}</li>
                     ))}
                   </ul>
                 ) : (
@@ -61,7 +61,7 @@ export default function DataSummary({ modelInfo, cleanReports }) {
             <div style={{ background: 'var(--bg-primary)', padding: '16px', borderRadius: '8px', fontSize: '0.875rem', maxHeight: '200px', overflowY: 'auto' }}>
               {cleanReports.map((rep, i) => (
                 <div key={i} style={{ marginBottom: '16px' }}>
-                  <strong style={{ color: 'white' }}>{rep.dataset}</strong>
+                  <strong style={{ color: 'var(--text-primary)' }}>{rep.dataset}</strong>
                   <ul style={{ marginLeft: '20px', marginTop: '4px', color: 'var(--text-secondary)' }}>
                     {rep.actions.length > 0 ? (
                       rep.actions.map((act, j) => <li key={j}>{act}</li>)

@@ -1,8 +1,13 @@
 import React, { useRef } from 'react';
 import { UploadCloud, Filter } from 'lucide-react';
+import DataSourceTabs from './DataSourceTabs';
 
 export default function Sidebar({
   onUpload,
+  onConnectDB,
+  onLoadDBTables,
+  dbConnected,
+  dbTables,
   factTables,
   selectedTable,
   onTableSelect,
@@ -41,27 +46,25 @@ export default function Sidebar({
     <aside className="sidebar">
       <h1>Adaptive BI</h1>
       
-      <label className="file-upload-label">
-        <UploadCloud size={32} color="var(--accent)" style={{ marginBottom: '12px' }} />
-        <span style={{ fontWeight: 600 }}>Upload Datasets</span>
-        <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: '4px' }}>CSV or XLSX</span>
-        <input 
-          type="file" 
-          multiple 
-          accept=".csv,.xlsx,.xls" 
-          ref={fileInputRef}
-          onChange={handleFileChange}
-          disabled={loading}
+      <div style={{ marginBottom: '16px' }}>
+        <DataSourceTabs 
+          onUpload={onUpload} 
+          onConnectDB={onConnectDB}
+          onLoadDBTables={onLoadDBTables}
+          dbConnected={dbConnected}
+          dbTables={dbTables}
+          loading={loading} 
         />
-      </label>
+      </div>
 
       {factTables.length > 0 && (
         <div className="filter-section">
-          <h3>Analyze Table</h3>
+          <h3>Analyze Data Model (Auto-joined)</h3>
           <select 
             className="select-input"
             value={selectedTable}
             onChange={(e) => onTableSelect(e.target.value)}
+            title="This data model is automatically joined with related lookup tables."
           >
             {factTables.map(t => (
               <option key={t} value={t}>{t}</option>
@@ -76,7 +79,7 @@ export default function Sidebar({
           <select 
             value={dashboardTheme} 
             onChange={(e) => onThemeChange(e.target.value)}
-            className="filter-select"
+            className="select-input"
           >
             <option value="neon">Tech Neon (Dark)</option>
             <option value="high_contrast">High Contrast (Light)</option>
@@ -106,7 +109,7 @@ export default function Sidebar({
             Filters
           </h3>
           
-          {Object.entries(schema.filter_options).map(([col, allOptions]) => {
+          {Object.entries(schema.filter_options).slice(0, 3).map(([col, allOptions]) => {
             let options = dynamicFilterOptions?.[col] || allOptions;
             const currentSelected = filters[col] ? filters[col][0] : null;
             if (currentSelected && !options.includes(currentSelected)) {

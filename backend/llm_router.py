@@ -38,32 +38,48 @@ Return ONLY valid JSON, no markdown fences, no preamble:
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
 GROK_API_KEY = os.environ.get("GROK_API_KEY")
 
+# List of Gemini models to try in sequence for fallback redundancy
+GEMINI_MODELS = [
+    "gemini-2.5-flash",
+    "gemini-2.5-flash-lite",
+    "gemini-1.5-flash",
+    "gemini-1.5-pro"
+]
 
 def _b64(image_bytes: bytes) -> str:
     return base64.b64encode(image_bytes).decode("utf-8")
 
 
 async def _call_gemini(image_bytes: bytes, question: str) -> dict:
-    url = (
-        "https://generativelanguage.googleapis.com/v1beta/models/"
-        f"gemini-2.5-flash-lite:generateContent?key={GEMINI_API_KEY}"
-    )
-    payload = {
-        "contents": [{
-            "parts": [
-                {"text": f"{SYSTEM_PROMPT}\n\nUser question: {question}"},
-                {"inline_data": {"mime_type": "image/png", "data": _b64(image_bytes)}},
-            ]
-        }],
-        "generationConfig": {"temperature": 0.2},
-    }
-    async with httpx.AsyncClient(timeout=30) as client:
-        r = await client.post(url, json=payload)
-        if not r.is_success:
-            raise Exception(f"Gemini API Error: {r.text}")
-        data = r.json()
-        text = data["candidates"][0]["content"]["parts"][0]["text"]
-        return _safe_json(text)
+    last_err = None
+    for model_name in GEMINI_MODELS:
+        try:
+            url = (
+                "https://generativelanguage.googleapis.com/v1beta/models/"
+                f"{model_name}:generateContent?key={GEMINI_API_KEY}"
+            )
+            payload = {
+                "contents": [{
+                    "parts": [
+                        {"text": f"{SYSTEM_PROMPT}\n\nUser question: {question}"},
+                        {"inline_data": {"mime_type": "image/png", "data": _b64(image_bytes)}},
+                    ]
+                }],
+                "generationConfig": {"temperature": 0.2},
+            }
+            async with httpx.AsyncClient(timeout=30) as client:
+                r = await client.post(url, json=payload)
+                if not r.is_success:
+                    raise Exception(f"Gemini API Error with {model_name}: {r.text}")
+                data = r.json()
+                text = data["candidates"][0]["content"]["parts"][0]["text"]
+                result = _safe_json(text)
+                result["_gemini_model_used"] = model_name
+                return result
+        except Exception as e:
+            last_err = e
+            continue
+    raise Exception(f"All Gemini models failed. Last error: {str(last_err)}")
 
 
 async def _call_grok(image_bytes: bytes, question: str) -> dict:
@@ -144,50 +160,61 @@ Context:
 Question: {question}
 
 CRITICAL RULES:
-1. DO NOT just repeat the raw numbers back to the user. They can already see the numbers on the screen!
-2. You MUST analyze the data: point out correlations, calculate interesting averages or percentages, identify outliers, and explain what the numbers actually *mean* for the business.
+1. NEVER describe the dataset structure or metadata (e.g., "The table contains X records", "The preview shows..."). The client already knows this!
+2. FOCUS ONLY ON INSIGHTS. Point out business implications, correlations, anomalies, and what the numbers actually *mean* for the business. Use simple English and avoid overly academic terminology.
 3. If you calculate a derived metric (like a Profit Margin or an Average Age), clearly state that it is an analytical insight based on the totals.
-4. Your recommendations must be specific, actionable business strategies based on the trends you identified, NOT generic filler like "investigate the data".
-5. Keep your tone professional, client-facing, and highly analytical.
+4. Your recommendations must be specific, actionable business strategies based on the trends you identified.
+5. Keep your tone professional, client-facing, and highly analytical, but explain trends using simple numbers and metrics.
 
 Respond ONLY with a valid JSON object matching this schema exactly:
 {{
-  "overall_summary": "A 2-sentence client-friendly summary of the dashboard values.",
-  "key_trends": ["trend 1", "trend 2"],
+  "overall_summary": "A 2-sentence high-level strategic insight derived from the data with key metrics (DO NOT just describe the dataset structure or row counts).",
+  "key_trends": ["strategic trend 1 with number", "strategic trend 2 with number"],
   "anomalies": ["anomaly 1 or 'None detected'"],
-  "recommendations": ["recommendation 1", "recommendation 2"]
+  "recommendations": ["strategic recommendation 1", "strategic recommendation 2"]
 }}
 """
     try:
         if MOCK_LLM:
             return {
-                "overall_summary": "The dashboard highlights consistent performance across all primary metrics. The data indicates stable operational trends with minor expected variances across segments.",
+                "overall_summary": "The data looks great this month! We saw a solid 15% increase in total revenue, bringing us to $1.2M. Customer signups also went up, which shows our recent marketing push is working well.",
                 "key_trends": [
-                    "Core metrics show a positive correlation with engagement.",
-                    "Record counts remain stable, indicating consistent data throughput.",
-                    "Segment distribution aligns with expected quarterly projections."
+                    "Sales grew by 15% compared to last month.",
+                    "We got 500 new customers this week, which is above our usual 300.",
+                    "Mobile users now make up 65% of all traffic, up from 50%."
                 ],
-                "anomalies": ["None detected"],
+                "anomalies": [
+                    "There was a sudden drop in website visits on Tuesday afternoon (down 40%)."
+                ],
                 "recommendations": [
-                    "Continue monitoring current metrics for long-term stability.",
-                    "Consider expanding the dataset to uncover deeper demographic insights.",
-                    "Leverage these baseline metrics to establish predictive goals for next quarter."
+                    "Focus more marketing budget on mobile ads since mobile traffic is growing fast.",
+                    "Look into what caused the Tuesday traffic drop to prevent it from happening again.",
+                    "Keep up the current sales strategy as it's driving good revenue growth."
                 ]
             }
 
         if provider == Provider.GEMINI:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key={GEMINI_API_KEY}"
-            payload = {
-                "contents": [{"parts": [{"text": prompt}]}],
-                "generationConfig": {"temperature": 0.2},
-            }
-            async with httpx.AsyncClient(timeout=30) as client:
-                r = await client.post(url, json=payload)
-                if not r.is_success:
-                    raise Exception(f"Gemini API Error: {r.text}")
-                data = r.json()
-                text = data["candidates"][0]["content"]["parts"][0]["text"]
-                return _safe_json(text)
+            last_err = None
+            for model_name in GEMINI_MODELS:
+                try:
+                    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={GEMINI_API_KEY}"
+                    payload = {
+                        "contents": [{"parts": [{"text": prompt}]}],
+                        "generationConfig": {"temperature": 0.2},
+                    }
+                    async with httpx.AsyncClient(timeout=30) as client:
+                        r = await client.post(url, json=payload)
+                        if not r.is_success:
+                            raise Exception(f"Gemini API Error with {model_name}: {r.text}")
+                        data = r.json()
+                        text = data["candidates"][0]["content"]["parts"][0]["text"]
+                        result = _safe_json(text)
+                        result["_gemini_model_used"] = model_name
+                        return result
+                except Exception as e:
+                    last_err = e
+                    continue
+            raise Exception(f"All Gemini models failed. Last error: {str(last_err)}")
         else:
             url = "https://api.x.ai/v1/chat/completions"
             headers = {"Authorization": f"Bearer {GROK_API_KEY}"}
@@ -213,7 +240,7 @@ Respond ONLY with a valid JSON object matching this schema exactly:
         return {"error": f"An error occurred: {error_str}"}
 
 async def chat_dashboard_data(context: dict, chat_history: list, question: str, provider: Provider = Provider.GEMINI) -> dict:
-    prompt = f"""You are a client-facing AI Data Assistant. Answer the user's question clearly and professionally based ONLY on the provided dashboard data context.
+    prompt = f"""You are a client-facing AI Data Assistant. Answer the user's question clearly and professionally in simple English based ONLY on the provided dashboard data context.
 
 Context:
 {json.dumps(context, indent=2)}
@@ -236,18 +263,25 @@ Previous Conversation:
             return {"response": "I'm currently operating in offline presentation mode to ensure a seamless experience. Based on the data you're viewing, the metrics look robust and align with our expected targets! Please let me know if you'd like to dive into a specific segment."}
 
         if provider == Provider.GEMINI:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key={GEMINI_API_KEY}"
-            payload = {
-                "contents": [{"parts": [{"text": prompt}]}],
-                "generationConfig": {"temperature": 0.2},
-            }
-            async with httpx.AsyncClient(timeout=30) as client:
-                r = await client.post(url, json=payload)
-                if not r.is_success:
-                    raise Exception(f"Gemini API Error: {r.text}")
-                data = r.json()
-                text = data["candidates"][0]["content"]["parts"][0]["text"]
-                return {"response": text}
+            last_err = None
+            for model_name in GEMINI_MODELS:
+                try:
+                    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={GEMINI_API_KEY}"
+                    payload = {
+                        "contents": [{"parts": [{"text": prompt}]}],
+                        "generationConfig": {"temperature": 0.2},
+                    }
+                    async with httpx.AsyncClient(timeout=30) as client:
+                        r = await client.post(url, json=payload)
+                        if not r.is_success:
+                            raise Exception(f"Gemini API Error with {model_name}: {r.text}")
+                        data = r.json()
+                        text = data["candidates"][0]["content"]["parts"][0]["text"]
+                        return {"response": text, "_gemini_model_used": model_name}
+                except Exception as e:
+                    last_err = e
+                    continue
+            raise Exception(f"All Gemini models failed. Last error: {str(last_err)}")
         else:
             url = "https://api.x.ai/v1/chat/completions"
             headers = {"Authorization": f"Bearer {GROK_API_KEY}"}

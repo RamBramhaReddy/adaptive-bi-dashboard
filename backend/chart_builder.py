@@ -50,7 +50,7 @@ def build_pie(df, dim, measure, theme="neon"):
     agg = df.groupby(dim, as_index=False)[measure].sum()
     colors = PALETTES.get(theme, PALETTES["neon"])
     fig = px.pie(agg, names=dim, values=measure, hole=0.5, color_discrete_sequence=colors)
-    fig.update_traces(textinfo='percent+label', textposition='inside', textfont=dict(color='white'))
+    fig.update_traces(textinfo='percent+label', textposition='inside')
     fig.update_layout(showlegend=False)
     return apply_premium_layout(fig, theme=theme)
 
@@ -165,7 +165,6 @@ def build_treemap(df, dim_list, measure, theme="neon"):
     
     fig.update_traces(
         root_color="rgba(0,0,0,0)", 
-        textfont=dict(color='white'), 
         marker=dict(line=dict(color=border_color, width=2))
     )
     fig.update_layout(margin=dict(t=20, l=10, r=10, b=10))
@@ -190,8 +189,9 @@ def recommend_chart_types(df, profiled_cols, theme="neon"):
     
     if d_len > 0:
         first_dim = dims[0]
-        if df[first_dim].nunique(dropna=True) <= 8:
-            recs.append({"type": "pie", "dim": first_dim, "measure": m0})
+        # Check if the measure doesn't contain negative values and has a positive sum
+        if df[first_dim].nunique(dropna=True) <= 8 and df[m0].min() >= 0 and df[m0].sum() > 0:
+            recs.append({"type": "pie", "dim": first_dim, "measure": m0, "columns": [first_dim, m0]})
             
     if m_len >= 2:
         color_by = dims[0] if d_len > 0 else None
@@ -199,7 +199,8 @@ def recommend_chart_types(df, profiled_cols, theme="neon"):
             "type": "scatter", 
             "x": m0, 
             "y": m1, 
-            "color": color_by
+            "color": color_by,
+            "columns": [m0, m1] + ([color_by] if color_by else [])
         })
         
     if d_len >= 2:
@@ -207,7 +208,8 @@ def recommend_chart_types(df, profiled_cols, theme="neon"):
             "type": "matrix", 
             "dim1": dims[0], 
             "dim2": dims[1], 
-            "measure": m2
+            "measure": m2,
+            "columns": [dims[0], dims[1], m2]
         })
         
     x_axis_col = dates[0] if dates else (dims[0] if d_len > 0 else None)
@@ -216,7 +218,8 @@ def recommend_chart_types(df, profiled_cols, theme="neon"):
             "type": "combo", 
             "x": x_axis_col, 
             "bar": m0, 
-            "line": m1
+            "line": m1,
+            "columns": [x_axis_col, m0, m1]
         })
         
     if d_len >= 2:
@@ -224,7 +227,8 @@ def recommend_chart_types(df, profiled_cols, theme="neon"):
             "type": "heatmap", 
             "dim1": dims[0], 
             "dim2": dims[1], 
-            "measure": m3
+            "measure": m3,
+            "columns": [dims[0], dims[1], m3]
         })
         
     geo_flags = {"country", "state", "region", "city", "latitude", "longitude"}
@@ -236,7 +240,7 @@ def recommend_chart_types(df, profiled_cols, theme="neon"):
             break
             
     if location_col:
-        recs.append({"type": "geo", "geo_col": location_col, "measure": m1})
+        recs.append({"type": "geo", "geo_col": location_col, "measure": m1, "columns": [location_col, m1]})
         
     current_val = df[m0].sum()
     fake_target = current_val * 1.2 if current_val > 0 else 100
@@ -244,7 +248,8 @@ def recommend_chart_types(df, profiled_cols, theme="neon"):
         "type": "gauge", 
         "value": current_val, 
         "target": fake_target, 
-        "title": f"Total {m0}"
+        "title": f"Total {m0}",
+        "columns": [m0]
     })
     
     funnel_hints = {"stage", "status", "step", "funnel"}
@@ -256,13 +261,14 @@ def recommend_chart_types(df, profiled_cols, theme="neon"):
                 break
         if not funnel_dim:
             funnel_dim = dims[0]
-        recs.append({"type": "funnel", "dim": funnel_dim, "measure": m2})
+        recs.append({"type": "funnel", "dim": funnel_dim, "measure": m2, "columns": [funnel_dim, m2]})
         
-    if d_len >= 2:
+    if d_len >= 2 and df[m3].min() >= 0 and df[m3].sum() > 0:
         recs.append({
             "type": "treemap", 
             "dims": [dims[0], dims[1]], 
-            "measure": m3
+            "measure": m3,
+            "columns": [dims[0], dims[1], m3]
         })
         
     return recs

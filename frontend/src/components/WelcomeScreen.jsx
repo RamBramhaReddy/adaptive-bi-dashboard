@@ -1,7 +1,8 @@
 import React from 'react';
 import { Database, Wand2, LineChart, UploadCloud } from 'lucide-react';
+import DataSourceTabs from './DataSourceTabs';
 
-export default function WelcomeScreen({ onUpload, loading }) {
+export default function WelcomeScreen({ onUpload, onConnectDB, onLoadDBTables, dbConnected, dbTables, loading }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%', color: 'var(--text-primary)', textAlign: 'center', padding: '40px' }}>
       <div style={{ marginBottom: '40px' }}>
@@ -18,7 +19,7 @@ export default function WelcomeScreen({ onUpload, loading }) {
         <div className="glass-card" style={{ flex: 1, padding: '24px', textAlign: 'center' }}>
           <Database size={32} color="var(--accent)" style={{ marginBottom: '16px' }} />
           <h3 style={{ fontSize: '1rem', marginBottom: '8px' }}>1. Upload Anything</h3>
-          <p style={{ fontSize: '0.875rem', color: 'var(--text-secondary)' }}>Upload multiple CSV or Excel files. The system will figure out how they connect.</p>
+          <p style={{ fontSize: '0.875rem', color: 'var(--text-secondary)' }}>Upload multiple CSV , Excel files or connect to MySQL Database. The system will figure out how they connect.</p>
         </div>
         <div className="glass-card" style={{ flex: 1, padding: '24px', textAlign: 'center' }}>
           <Wand2 size={32} color="#8b5cf6" style={{ marginBottom: '16px' }} />
@@ -32,19 +33,16 @@ export default function WelcomeScreen({ onUpload, loading }) {
         </div>
       </div>
 
-      <label className="file-upload-label" style={{ padding: '48px 64px', width: '100%', maxWidth: '600px', borderStyle: 'dashed' }}>
-        <UploadCloud size={48} color="var(--accent)" style={{ marginBottom: '16px' }} />
-        <span style={{ fontSize: '1.25rem', fontWeight: 600 }}>
-          {loading ? 'Processing Data...' : 'Drop CSV/XLSX files here to start'}
-        </span>
-        <input 
-          type="file" 
-          multiple 
-          accept=".csv,.xlsx,.xls" 
-          onChange={(e) => onUpload(e.target.files)}
-          disabled={loading}
+      <div style={{ width: '100%', maxWidth: '600px', backgroundColor: 'var(--bg-secondary)', padding: '24px', borderRadius: '12px', border: '1px solid var(--border)' }}>
+        <DataSourceTabs 
+          onUpload={onUpload} 
+          onConnectDB={onConnectDB}
+          onLoadDBTables={onLoadDBTables}
+          dbConnected={dbConnected}
+          dbTables={dbTables}
+          loading={loading} 
         />
-      </label>
+      </div>
     </div>
   );
 }

@@ -3,6 +3,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from typing import List, Dict, Any
 import pandas as pd
 import json
+import db_connector
+from pydantic import BaseModel
 
 from cleaner import clean_all
 from model_builder import build_model, describe_model
@@ -27,8 +29,22 @@ app.add_middleware(
 CURRENT_STATE = {
     "datasets": {},
     "merged_tables": {},
-    "model_info": {}
+    "model_info": {},
+    "column_sources": {}
 }
+
+class ConnectDBRequest(BaseModel):
+    host: str
+    port: int
+    user: str
+    password: str
+    database: str
+
+class LoadTableRequest(BaseModel):
+    tables: List[str]
+
+class RefreshRequest(BaseModel):
+    tables: List[str]
 
 @app.post("/upload")
 async def upload_files(files: List[UploadFile] = File(...)):
@@ -55,11 +71,13 @@ async def upload_files(files: List[UploadFile] = File(...)):
     
     # Build model
     model_info = describe_model(datasets)
-    merged_tables = build_model(datasets)
+    merged_tables, column_sources = build_model(datasets)
+    model_info["column_sources"] = column_sources
     
     CURRENT_STATE["datasets"] = datasets
     CURRENT_STATE["merged_tables"] = merged_tables
     CURRENT_STATE["model_info"] = model_info
+    CURRENT_STATE["column_sources"] = column_sources
 
     # Provide initial schema for the default fact table
     fact_tables = list(merged_tables.keys())
@@ -72,6 +90,66 @@ async def upload_files(files: List[UploadFile] = File(...)):
         "clean_reports": clean_reports,
         "model_info": model_info
     }
+
+@app.post("/api/connect_db")
+async def connect_db(req: ConnectDBRequest):
+    try:
+        db_connector.connect(req.host, req.port, req.user, req.password, req.database)
+        tables = db_connector.list_tables()
+        return {"status": "success", "tables": tables}
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+@app.post("/api/load_table")
+async def load_table(req: LoadTableRequest):
+    global CURRENT_STATE
+    try:
+        datasets = db_connector.fetch_multiple_tables(req.tables)
+        
+        # Pull explicit relationships from DB schema
+        explicit_relationships = []
+        for table in req.tables:
+            fks = db_connector.get_foreign_keys(table)
+            for fk in fks:
+                if fk['referred_table'] in req.tables:
+                    explicit_relationships.append({
+                        "left": table,
+                        "right": fk['referred_table'],
+                        "left_col": fk['constrained_columns'][0],
+                        "right_col": fk['referred_columns'][0],
+                        "confidence": 1.0
+                    })
+        
+        # Auto-clean
+        datasets, clean_reports = clean_all(datasets)
+        
+        # Build model using real FKs
+        model_info = describe_model(datasets, explicit_relationships=explicit_relationships)
+        merged_tables, column_sources = build_model(datasets, explicit_relationships=explicit_relationships)
+        model_info["column_sources"] = column_sources
+        
+        CURRENT_STATE["datasets"] = datasets
+        CURRENT_STATE["merged_tables"] = merged_tables
+        CURRENT_STATE["model_info"] = model_info
+        CURRENT_STATE["column_sources"] = column_sources
+
+        fact_tables = list(merged_tables.keys())
+        if not fact_tables:
+            raise HTTPException(status_code=400, detail="No fact tables could be built.")
+            
+        return {
+            "status": "success",
+            "fact_tables": fact_tables,
+            "clean_reports": clean_reports,
+            "model_info": model_info
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/refresh")
+async def refresh_data(req: RefreshRequest):
+    # Same logic as load_table but meant for polling
+    return await load_table(LoadTableRequest(tables=req.tables))
 
 @app.get("/api/schema/{table_name}")
 async def get_schema(table_name: str):
@@ -172,7 +250,18 @@ async def get_data(table_name: str, payload: dict = Body(...)):
         else:
             fig_trend = px.line(trend, x="Period", y=cols["measure_cols"][:3], markers=True, color_discrete_sequence=colors)
         fig_trend = apply_premium_layout(fig_trend, theme=theme)
-        charts.append({"key": "trend", "title": f"{primary_measure} Trend", "fig": json.loads(fig_trend.to_json())})
+        
+        col_sources = CURRENT_STATE["column_sources"].get(table_name, {})
+        trend_cols = [dcol] + cols["measure_cols"][:3]
+        trend_sources = {c: col_sources.get(c, table_name) for c in trend_cols}
+        
+        charts.append({
+            "key": "trend", 
+            "title": f"{primary_measure} Trend", 
+            "fig": json.loads(fig_trend.to_json()),
+            "columns": trend_cols,
+            "source_tables": trend_sources
+        })
 
     for i, rec in enumerate(recs):
         ctype = rec["type"]
@@ -204,14 +293,41 @@ async def get_data(table_name: str, payload: dict = Body(...)):
             title = f"Treemap: {rec['measure']}"
             
         if fig:
-            charts.append({"key": f"{ctype}_{i}", "title": title, "fig": json.loads(fig.to_json())})
+            col_sources = CURRENT_STATE["column_sources"].get(table_name, {})
+            rec_cols = rec.get("columns", [])
+            chart_sources = {c: col_sources.get(c, table_name) for c in rec_cols}
             
+            charts.append({
+                "key": f"{ctype}_{i}", 
+                "title": title, 
+                "fig": json.loads(fig.to_json()),
+                "columns": rec_cols,
+                "source_tables": chart_sources
+            })
+            
+    # For Gemini explicitly stating it's a sample vs total rows
+    total_rows = len(fdf)
+    is_sample = False
+    
+    # If the table came from DB, we want true full table count for context
+    try:
+        # Check if table exists in SQL
+        db_tables = db_connector.list_tables()
+        if table_name in db_tables:
+            true_total = db_connector.get_table_total_rows(table_name)
+            if total_rows < true_total:
+                is_sample = True
+                total_rows = true_total
+    except Exception:
+        pass # Not connected to DB or error
+
     return {
         "kpis": kpis,
         "charts": charts,
         "preview": preview,
         "filter_options": filter_options,
-        "total_rows": len(fdf)
+        "total_rows": total_rows,
+        "is_sample": is_sample
     }
 
 @app.post("/analyze")
